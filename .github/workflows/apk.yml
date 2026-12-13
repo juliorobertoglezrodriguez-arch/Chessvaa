@@ -1,0 +1,47 @@
+name: Construir APK
+on:
+  workflow_dispatch:
+  push:
+
+jobs:
+  apk:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Descomprimir el proyecto
+        run: |
+          for z in *.zip; do
+            if unzip -l "$z" 2>/dev/null | grep -q ' app/build.gradle$'; then
+              echo "Usando $z"; unzip -oq "$z"; exit 0
+            fi
+          done
+          echo "No encontre el zip nuevo de CHESSVA. Archivos en el repositorio:"; ls -la; exit 1
+
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.10.2' }
+
+      - name: Compilar Stockfish 19 oficial para Android ARM64
+        run: |
+          NDKV=27.2.12479018
+          echo y | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;$NDKV" > /dev/null
+          export PATH=$ANDROID_HOME/ndk/$NDKV/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH
+          git clone --depth 1 --branch sf_19 https://github.com/official-stockfish/Stockfish.git /tmp/sf
+          cd /tmp/sf/src
+          make -j4 build ARCH=arm64-universal COMP=ndk EXTRALDFLAGS="-Wl,-z,max-page-size=16384"
+          llvm-strip stockfish
+          DEST=$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a
+          mkdir -p $DEST
+          cp stockfish $DEST/libstockfish.so
+          ls -lh $DEST
+
+      - name: Construir APK
+        run: gradle --no-daemon assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CHESSVA-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
